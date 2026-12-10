@@ -268,6 +268,7 @@ export function Sheet({
    * it grew itself).
    */
   const peekPx = useRef<number | null>(null)
+  const expandRef = useRef<() => void>(() => {})
   const prefersReducedMotion = useReducedMotion()
   // Read from inside requestClose, which is a stable useCallback([]) — a
   // captured boolean would be whatever it was on first render.
@@ -425,9 +426,20 @@ export function Sheet({
    */
   const remeasurePeek = useCallback(() => {
     if (!collapsible || expandedRef.current || gesture.current?.phase === 'dragging') return
+    const peek = measurePeek()
+    if (peek == null) return
+    if (peekPx.current != null && Math.abs(peek - peekPx.current) < 1) return
+    peekPx.current = peek
+    settling.current?.stop()
+    settling.current = animate(height, peek, SPRING_DEFAULT)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collapsible, height])
+
+  /** The collapsed height the sheet's current content asks for — see remeasurePeek. Null when there's no collapse region to subtract. */
+  function measurePeek(): number | null {
     const sheet = sheetRef.current
     const collapsing = sheet?.querySelector('[data-sheet-collapse]')
-    if (!sheet || !collapsing) return
+    if (!sheet || !collapsing) return null
     // Measured at the sheet's NATURAL height, not its current one: while
     // collapsed the sheet is pinned to the old peek, the scrolling middle is
     // already squeezed to zero, and "sheet minus middle" just reads that old
@@ -440,11 +452,8 @@ export function Sheet({
     sheet.style.height = 'auto'
     const peek = sheet.getBoundingClientRect().height - collapsing.getBoundingClientRect().height
     sheet.style.height = pinned
-    if (peekPx.current != null && Math.abs(peek - peekPx.current) < 1) return
-    peekPx.current = peek
-    settling.current?.stop()
-    settling.current = animate(height, peek, SPRING_DEFAULT)
-  }, [collapsible, height])
+    return peek
+  }
 
   // Keeps the collapsed height in step with whatever the docked row actually
   // needs. Two triggers, because a size change can happen two different ways:
@@ -461,7 +470,22 @@ export function Sheet({
     if (!sheet) return
     let currentMarker: Element | null = null
     const markerObserver = new ResizeObserver(remeasurePeek)
+    // v2.7: the open sheet follows its content, too. Without this an expanded
+    // sheet kept the height it opened with — content added afterwards (the
+    // meal editor appending ingredients via its Plus button, Zutaten folding
+    // open) slid in underneath the docked row and needed a scroll to find.
+    // Watches the first child of the collapse region currently on screen.
+    let currentContent: Element | null = null
+    const contentObserver = new ResizeObserver(() => {
+      if (expandedRef.current) expandRef.current()
+    })
     function syncMarker() {
+      const content = sheet!.querySelector('[data-sheet-collapse]')?.firstElementChild ?? null
+      if (content !== currentContent) {
+        contentObserver.disconnect()
+        currentContent = content
+        if (content) contentObserver.observe(content)
+      }
       const marker = sheet!.querySelector('[data-sheet-peek]')
       if (marker === currentMarker) return
       markerObserver.disconnect()
@@ -471,9 +495,17 @@ export function Sheet({
     }
     syncMarker()
     const structureObserver = new MutationObserver(syncMarker)
-    structureObserver.observe(sheet, { childList: true, subtree: true })
+    // `attributes` too: the meal editor moves its collapse/peek markers
+    // between steps by toggling the attributes, not by swapping nodes.
+    structureObserver.observe(sheet, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-sheet-collapse', 'data-sheet-peek'],
+    })
     return () => {
       markerObserver.disconnect()
+      contentObserver.disconnect()
       structureObserver.disconnect()
     }
   }, [collapsible, remeasurePeek])
@@ -670,6 +702,11 @@ export function Sheet({
     // later close request a no-op.
     closeRequested.current = false
     setDismissing(false)
+    // An expanded sheet skipped peek re-measuring while open (remeasurePeek),
+    // and what's docked may have changed meanwhile — the meal editor's review
+    // step docks a much taller row than its input step. Fresh, right before a
+    // pull might need it.
+    if (collapsible && expandedRef.current) peekPx.current = measurePeek() ?? peekPx.current
     gesture.current = {
       startX: event.clientX,
       startY: event.clientY,
@@ -811,13 +848,34 @@ export function Sheet({
    * has nothing to render while it's true.
    */
   const expandNow = useCallback(() => {
-    if (!collapsible || expandedRef.current) return
+    if (!collapsible) return
+    // "Open" is peek + content, so a stale peek (measured for a different
+    // docked row — the meal editor's input step vs its review step) sizes
+    // the open sheet wrong too. Fresh before every expand/refit.
+    if (gesture.current?.phase !== 'dragging') peekPx.current = measurePeek() ?? peekPx.current
+    if (expandedRef.current) {
+      // Already open: refit to what's on screen now — a step change can make
+      // the content shorter or taller than when the sheet first opened, and
+      // a stale height shows up as empty space or a needless scroll.
+      if (gesture.current?.phase === 'dragging') return
+      const full = maxSheetHeight()
+      const current = height.get()
+      if (typeof current === 'number' && Math.abs(current - full) < 1) return
+      settling.current?.stop()
+      settling.current = animate(height, full, reducedMotionRef.current ? REDUCED_MOTION_TRANSITION : SPRING_DEFAULT)
+      return
+    }
     settling.current?.stop()
     expandedRef.current = true
     setExpanded(true)
     settling.current = animate(height, maxSheetHeight(), reducedMotionRef.current ? REDUCED_MOTION_TRANSITION : SPRING_DEFAULT)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [collapsible, height])
+
+  // For the content observer above, which is set up before expandNow exists.
+  useEffect(() => {
+    expandRef.current = expandNow
+  }, [expandNow])
 
   /**
    * Release of a peek-height drag: project where the throw was heading

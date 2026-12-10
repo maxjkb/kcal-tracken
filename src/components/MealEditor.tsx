@@ -28,8 +28,8 @@ import { addMySupplement, toggleSupplementCheck } from '../hooks/useSupplements'
 import { lookupFoodByBarcode } from '../lib/foodDatabase'
 import { DictationButton } from './DictationButton'
 import { DictationWaveform } from './DictationWaveform'
-import { PhotoMenuButton } from './PhotoInput'
-import { PhotoThumbnailStrip } from './PhotoThumbnails'
+import { MAX_MEAL_PHOTOS, PhotoMenuButton } from './PhotoInput'
+import { PhotoThumbnailStrip, PhotoViewer } from './PhotoThumbnails'
 import { ActionButton } from './ActionButton'
 import { NutritionFields } from './NutritionFields'
 import { NumberField } from './NumberField'
@@ -87,6 +87,34 @@ function stripPhotos(draft: MealDraft): MealDraft {
   return { ...draft, photos: [] }
 }
 
+/**
+ * What the Plus button's nested "Mahlzeit hinzufügen" sheet hands back to the
+ * editor it was opened from (v2.7): one more food for THIS meal, from any of
+ * that sheet's sources — never saved as a meal of its own.
+ */
+export interface AppendedFood {
+  title: string
+  description: string
+  photos: string[]
+  nutrition: Nutrition
+  ingredients: Ingredient[] | undefined
+  micronutrients: Micronutrients | undefined
+}
+
+/** A food without its own breakdown, as a single ingredient row — so it can sit in the Zutaten list next to the others and keep the totals summing up. */
+function asSingleIngredient(name: string, nutrition: Nutrition): Ingredient {
+  return { name, amount: 1, unit: 'Portion', ...nutrition }
+}
+
+/** Both are meal-level estimates of the same nutrients, so combining two foods adds them; one side unknown keeps the other rather than inventing zeros. */
+function addMicronutrients(a: Micronutrients | undefined, b: Micronutrients | undefined): Micronutrients | undefined {
+  if (!a) return b
+  if (!b) return a
+  const sum = { ...a }
+  for (const key of Object.keys(b) as (keyof Micronutrients)[]) sum[key] = round1((a[key] ?? 0) + (b[key] ?? 0))
+  return sum
+}
+
 function sumIngredients(ingredients: Ingredient[]): Nutrition {
   return ingredients.reduce(
     (acc, i) => ({
@@ -103,11 +131,14 @@ export function MealEditor({
   date,
   initial,
   defaultMealType,
+  onAppend,
   onClose,
 }: {
   date: string
   initial?: Meal
   defaultMealType?: MealType
+  /** Append mode (the editor's Plus button): the first result is handed back here and the sheet closes, instead of going on to review and save. */
+  onAppend?: (food: AppendedFood) => void
   onClose: () => void
 }) {
 
@@ -133,6 +164,7 @@ export function MealEditor({
         date={date}
         initial={initial}
         defaultMealType={defaultMealType}
+        onAppend={onAppend}
       />
     </Sheet>
   )
@@ -146,10 +178,12 @@ function MealEditorContent({
   date,
   initial,
   defaultMealType,
+  onAppend,
 }: {
   date: string
   initial?: Meal
   defaultMealType?: MealType
+  onAppend?: (food: AppendedFood) => void
 }) {
   const requestClose = useSheetClose()
   const expandSheet = useSheetExpand()
@@ -175,7 +209,9 @@ function MealEditorContent({
     manuallyEdited: initial?.manuallyEdited ?? false,
   }
 
-  const draftId = draftKey('meal', initial?.id)
+  // Append mode keeps its own draft slot, so a half-typed addition never
+  // resurfaces as a new meal's draft (or vice versa).
+  const draftId = draftKey('meal', initial?.id ?? (onAppend ? 'append' : undefined))
   const restored = useRestoredDraft<MealDraft>(draftId)
   const [restoredNotice, setRestoredNotice] = useState(Boolean(restored))
 
@@ -224,6 +260,10 @@ function MealEditorContent({
   const [manuallyEdited, setManuallyEdited] = useState(restored?.manuallyEdited ?? baseline.manuallyEdited)
   const [pickingRecipe, setPickingRecipe] = useState(false)
   const [ingredientsOpen, setIngredientsOpen] = useState(false)
+  /** Index of the photo open in the full-screen PhotoViewer, if any. */
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null)
+  /** The Plus button's nested "Mahlzeit hinzufügen" sheet is open. */
+  const [appending, setAppending] = useState(false)
   /** Mirrors the inline DictationButton's own recording state — see its `onListeningChange`. */
   const [dictating, setDictating] = useState(false)
   // Set right after a successful save if the description mentions a
@@ -250,8 +290,15 @@ function MealEditorContent({
   // field itself had needed a moment before (the field's own height has
   // nothing to do with a recipe list's or the scanner's), reachable only by
   // a drag nothing on screen hinted at.
+  // Coming BACK to step 1 from review also refits (v2.7): the sheet keeps
+  // whatever height review had, and the input step's content is a different
+  // size. Only on that transition, never on mount — the sheet must still open
+  // as just the text field.
+  const previousStep = useRef(step)
   useEffect(() => {
-    if (step === 'review' || pickingRecipe || barcodeStep !== 'idle' || matchedSupplements) {
+    const cameBack = previousStep.current === 'review' && step === 'input'
+    previousStep.current = step
+    if (step === 'review' || pickingRecipe || barcodeStep !== 'idle' || matchedSupplements || cameBack) {
       expandSheet()
     }
   }, [step, pickingRecipe, barcodeStep, matchedSupplements, expandSheet])
@@ -329,12 +376,61 @@ function MealEditorContent({
 
   const scaleIngredient = useIngredientScaling()
 
+  /**
+   * Append mode's single exit: hands the result to the editor underneath and
+   * closes. Returns false outside append mode, so each source below just
+   * carries on into its own review step as before.
+   */
+  function deliverAppend(food: AppendedFood): boolean {
+    if (!onAppend) return false
+    onAppend(food)
+    draft.clear()
+    requestClose()
+    return true
+  }
+
+  /**
+   * The receiving end, in the editor that opened the Plus sheet: the new
+   * food becomes further ingredient rows of this meal and the totals are
+   * re-summed from all rows. A meal that so far had totals but no breakdown
+   * is first turned into one row of its own, so its numbers aren't dropped
+   * from the new sum.
+   */
+  function handleAppend(food: AppendedFood) {
+    const existing: Ingredient[] =
+      ingredients && ingredients.length > 0
+        ? ingredients
+        : nutrition.kcal > 0 || nutrition.protein > 0 || nutrition.carbs > 0 || nutrition.fat > 0
+          ? [asSingleIngredient(title.trim() || 'Mahlzeit', nutrition)]
+          : []
+    const added = food.ingredients && food.ingredients.length > 0 ? food.ingredients : [asSingleIngredient(food.title || 'Lebensmittel', food.nutrition)]
+    const next = [...existing, ...added]
+    setIngredients(next)
+    setNutrition(sumIngredients(next))
+    setMicronutrients((current) => addMicronutrients(current, food.micronutrients))
+    setDescription((prev) => (prev.trim() && food.description.trim() ? `${prev.trim()}, ${food.description.trim()}` : prev.trim() || food.description.trim()))
+    setTitle((prev) => prev.trim() || food.title)
+    setPhotos((prev) => [...prev, ...food.photos].slice(0, MAX_MEAL_PHOTOS))
+    setIngredientsOpen(true)
+  }
+
   const hasApiKey = Boolean(getApiKey())
   // Without speech recognition there's no mic to show, so the slot is the send button from the start.
   const speechSupported = isSpeechRecognitionSupported()
   const recipes = useAllRecipes()
 
   function handleSelectRecipe(recipe: Recipe) {
+    if (
+      deliverAppend({
+        title: recipe.title,
+        description: recipe.title,
+        photos: [],
+        nutrition: recipe.nutrition,
+        ingredients: recipe.ingredients,
+        micronutrients: recipe.micronutrients,
+      })
+    )
+      return
     setTitle(recipe.title)
     setNutrition(recipe.nutrition)
     setIngredients(recipe.ingredients)
@@ -352,6 +448,17 @@ function MealEditorContent({
   }
 
   function handleSelectSuggestion(suggestion: MealSuggestion) {
+    if (
+      deliverAppend({
+        title: suggestion.title,
+        description: suggestion.description,
+        photos: [],
+        nutrition: suggestion.nutrition,
+        ingredients: suggestion.ingredients,
+        micronutrients: suggestion.micronutrients,
+      })
+    )
+      return
     setTitle(suggestion.title)
     setNutrition(suggestion.nutrition)
     setIngredients(suggestion.ingredients)
@@ -397,6 +504,18 @@ function MealEditorContent({
     setError(null)
     try {
       const result = await estimateNutrition({ description, photoDataUrls: photos })
+      const resultNutrition = { kcal: result.kcal, protein: result.protein, carbs: result.carbs, fat: result.fat }
+      if (
+        deliverAppend({
+          title: title.trim() || result.suggestedTitle,
+          description,
+          photos,
+          nutrition: resultNutrition,
+          ingredients: result.ingredients,
+          micronutrients: result.micronutrients,
+        })
+      )
+        return
       setTitle((current) => current || result.suggestedTitle)
       setNutrition({ kcal: result.kcal, protein: result.protein, carbs: result.carbs, fat: result.fat })
       setIngredients(result.ingredients)
@@ -478,10 +597,10 @@ function MealEditorContent({
    * "the tub was 250g, not 100g" is a number edit, not a re-scan.
    *
    * Appends rather than replaces: a meal is often more than one scanned
-   * product (a yogurt AND its topping, both packaged), and this is also
-   * what "Produkt scannen" in the review step (see below) re-invokes —
-   * replacing here would silently throw away whatever was already scanned
-   * or typed. Title/description follow the same rule: the first scan sets
+   * product (a yogurt AND its topping, both packaged) — replacing here
+   * would silently throw away whatever was already scanned or typed. (Adding
+   * a further product from the editor goes through its Plus button now,
+   * which opens this same sheet in append mode, see deliverAppend.) Title/description follow the same rule: the first scan sets
    * them outright, a later one appends to the description without
    * clobbering a title the user may have already edited themselves.
    */
@@ -501,6 +620,17 @@ function MealEditorContent({
       carbs: match.carbs100g,
       fat: match.fat100g,
     }
+    if (
+      deliverAppend({
+        title: match.name,
+        description: match.name,
+        photos: [],
+        nutrition: { kcal: newIngredient.kcal, protein: newIngredient.protein, carbs: newIngredient.carbs, fat: newIngredient.fat },
+        ingredients: [newIngredient],
+        micronutrients: undefined,
+      })
+    )
+      return
     const nextIngredients = ingredients && ingredients.length > 0 ? [...ingredients, newIngredient] : [newIngredient]
     setIngredients(nextIngredients)
     setNutrition(sumIngredients(nextIngredients))
@@ -735,7 +865,7 @@ function MealEditorContent({
                     (v2.7: these used to sit in the docked row under the
                     field; now the closed sheet is just the field). */}
                 <div className="flex items-center justify-between pt-4">
-                  <h2 className="font-display text-lg font-semibold text-ink">{initial ? 'Mahlzeit bearbeiten' : 'Mahlzeit hinzufügen'}</h2>
+                  <h2 className="font-display text-lg font-semibold text-ink">{initial ? 'Mahlzeit bearbeiten' : onAppend ? 'Lebensmittel hinzufügen' : 'Mahlzeit hinzufügen'}</h2>
                   {hasResult && (
                     <button
                       onClick={() => setStep('review')}
@@ -903,16 +1033,105 @@ function MealEditorContent({
           )}
           </div>
 
-          {/* Step 2: review. `data-sheet-collapse` here too, alongside step
-              1's own: Sheet's `maxSheetHeight()` takes the taller of every
-              tagged region, so whichever step is actually on screen gets
-              sized from ITS OWN content rather than from step 1's — reaching
-              review used to size the sheet off the suggestions list still
-              sitting off-screen in step 1, which had nothing to do with
-              what review actually needed to show. */}
-          <div data-sheet-collapse={step === 'review' ? '' : undefined} className="w-full shrink-0 overflow-y-auto overflow-x-hidden px-5 pb-5">
-            <div className="flex flex-col gap-4">
+          {/* Step 2: review — the editor. Same split as step 1 (v2.7,
+              explicit request): Datum, Mahlzeit and Speichern are docked at
+              the bottom, and pulling the sheet down folds away only what's
+              above them (photos, Titel, Nährwerte, Zutaten). Only the step on
+              screen carries the Sheet's collapse/peek markers — see step 1. */}
+          <div className="flex w-full shrink-0 flex-col overflow-hidden">
+            <div
+              data-sheet-collapse={step === 'review' ? '' : undefined}
+              className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5"
+            >
+              <div className="flex flex-col gap-4 pb-4">
+                {/* Tappable here (unlike step 1's): opens the full-screen
+                    overview to swipe through them. */}
+                {photos.length > 0 && (
+                  <PhotoThumbnailStrip photos={photos} onOpen={(index) => setViewerIndex(index)} />
+                )}
 
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-ink-soft">Titel</span>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Titel des Gerichts"
+                    className="field rounded-2xl px-3 py-2 text-sm"
+                  />
+                </label>
+
+                <div>
+                  <span className="mb-2 block text-xs text-ink-soft">
+                    Nährwerte {manuallyEdited && <span className="font-semibold text-accent">(manuell angepasst)</span>}
+                  </span>
+                  <NutritionFields
+                    value={nutrition}
+                    onChange={(next) => {
+                      setNutrition(next)
+                      setManuallyEdited(true)
+                    }}
+                  />
+                </div>
+
+                {ingredients && ingredients.length > 0 && (
+                  <div>
+                    {/* Closed by default: Zutaten is the one section that can
+                        genuinely run long (a multi-ingredient dish, easily a
+                        dozen rows). */}
+                    <button
+                      type="button"
+                      onClick={() => setIngredientsOpen((v) => !v)}
+                      className="mb-2 flex w-full items-center justify-between text-left"
+                    >
+                      <span className="text-xs text-ink-soft">Zutaten ({ingredients.length})</span>
+                      <ChevronDownIcon open={ingredientsOpen} />
+                    </button>
+                    <Collapse open={ingredientsOpen}>
+                      <div className="flex flex-col gap-2 pb-2">
+                        {ingredients.map((ing, i) => (
+                          <div key={i} className="rounded-2xl border border-line p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-ink">{ing.name}</span>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <NumberField
+                                  value={ing.amount}
+                                  onChange={(next: number) => handleIngredientAmountChange(i, next)}
+                                  ariaLabel={`Menge für ${ing.name}`}
+                                  className="field w-16 rounded-lg px-1.5 py-1 text-right text-xs"
+                                />
+                                <span className="text-xs text-ink-soft">{ing.unit}</span>
+                              </div>
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              <MacroBadge type="kcal" value={ing.kcal} size="sm" />
+                              <MacroBadge type="protein" value={ing.protein} size="sm" />
+                              <MacroBadge type="carbs" value={ing.carbs} size="sm" />
+                              <MacroBadge type="fat" value={ing.fat} size="sm" />
+                            </div>
+                            {ing.note && <p className="mt-1.5 text-xs italic text-ink-soft">{ing.note}</p>}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mb-2 flex justify-end">
+                        <InfoButton label="Wie wirkt sich eine Mengenänderung aus?" title="Menge ändern">
+                          Menge ändern skaliert die Nährwerte dieser Zutat automatisch (keine neue Schätzung).
+                        </InfoButton>
+                      </div>
+                    </Collapse>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div
+              data-sheet-peek={step === 'review' ? '' : undefined}
+              // The editor holds real input from the first moment, so a pull
+              // only ever folds it down to this row, never away — the grip's
+              // tap closes it.
+              data-sheet-hold={step === 'review' ? '' : undefined}
+              className="glass-docked sheet-dock-pad flex shrink-0 flex-col gap-3 px-5 pt-3"
+            >
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-ink-soft">Datum</span>
                 <input
@@ -931,7 +1150,7 @@ function MealEditorContent({
                       key={type}
                       type="button"
                       onClick={() => setMealType(type)}
-                      className={`rounded-xl px-2 py-3.5 text-xs font-medium transition ${
+                      className={`rounded-xl px-2 py-3 text-xs font-medium transition ${
                         mealType === type ? 'bg-accent/20 text-ink' : 'bg-bg text-ink-soft hover:bg-line'
                       }`}
                     >
@@ -941,114 +1160,45 @@ function MealEditorContent({
                 </div>
               </div>
 
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-ink-soft">Titel</span>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Titel des Gerichts"
-                  className="field rounded-2xl px-3 py-2 text-sm"
-                />
-              </label>
-
-              <div>
-                <span className="mb-2 block text-xs text-ink-soft">
-                  Nährwerte {manuallyEdited && <span className="font-semibold text-accent">(manuell angepasst)</span>}
-                </span>
-                <NutritionFields
-                  value={nutrition}
-                  onChange={(next) => {
-                    setNutrition(next)
-                    setManuallyEdited(true)
-                  }}
-                />
+              {/* Speichern with a small Plus at its right end (v2.7,
+                  explicit request — replaces "Weiteres Produkt scannen"): the
+                  Plus opens the empty "Mahlzeit hinzufügen" sheet on top, and
+                  whatever comes out of it (estimate, recipe, suggestion, scan)
+                  is appended to THIS meal as further ingredients rather than
+                  saved as a meal of its own. Pulling that sheet away adds
+                  nothing. */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="glass-accent flex flex-1 items-center justify-center rounded-2xl px-4 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {saving ? 'Speichern…' : 'Speichern'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAppending(true)}
+                  aria-label="Weiteres Lebensmittel hinzufügen"
+                  title="Weiteres Lebensmittel hinzufügen"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent/12 text-accent transition hover:bg-accent/20 active:scale-95"
+                >
+                  <PlusIcon />
+                </button>
               </div>
 
-              {ingredients && ingredients.length > 0 && (
-                <div>
-                  {/* Closed by default: the review step opens straight to
-                      full height (see useSheetExpand above), and Zutaten is
-                      the one section that can genuinely run long (a
-                      multi-ingredient dish, easily a dozen rows) — left
-                      expanded, it was the reason Nährwerte and Speichern
-                      needed a scroll to reach even at that full height. This
-                      is the one thing on this step someone reliably wants
-                      collapsed rather than reachable at a glance. */}
-                  <button
-                    type="button"
-                    onClick={() => setIngredientsOpen((v) => !v)}
-                    className="mb-2 flex w-full items-center justify-between text-left"
-                  >
-                    <span className="text-xs text-ink-soft">Zutaten ({ingredients.length})</span>
-                    <ChevronDownIcon open={ingredientsOpen} />
-                  </button>
-                  <Collapse open={ingredientsOpen}>
-                    <div className="flex flex-col gap-2 pb-2">
-                      {ingredients.map((ing, i) => (
-                        <div key={i} className="rounded-2xl border border-line p-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-ink">{ing.name}</span>
-                            <div className="flex shrink-0 items-center gap-1">
-                              <NumberField
-                                value={ing.amount}
-                                onChange={(next: number) => handleIngredientAmountChange(i, next)}
-                                ariaLabel={`Menge für ${ing.name}`}
-                                className="field w-16 rounded-lg px-1.5 py-1 text-right text-xs"
-                              />
-                              <span className="text-xs text-ink-soft">{ing.unit}</span>
-                            </div>
-                          </div>
-                          <div className="mt-1.5 flex flex-wrap gap-1.5">
-                            <MacroBadge type="kcal" value={ing.kcal} size="sm" />
-                            <MacroBadge type="protein" value={ing.protein} size="sm" />
-                            <MacroBadge type="carbs" value={ing.carbs} size="sm" />
-                            <MacroBadge type="fat" value={ing.fat} size="sm" />
-                          </div>
-                          {ing.note && <p className="mt-1.5 text-xs italic text-ink-soft">{ing.note}</p>}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="mb-2 flex justify-end">
-                      <InfoButton label="Wie wirkt sich eine Mengenänderung aus?" title="Menge ändern">
-                        Menge ändern skaliert die Nährwerte dieser Zutat automatisch (keine neue Schätzung).
-                      </InfoButton>
-                    </div>
-                  </Collapse>
-                </div>
-              )}
-
-              {/* Reachable from review, not just from the input step's docked
-                  row: a meal is often more than one scanned product (see
-                  handleBarcodeDetected's own doc comment), and without this
-                  the only way to add a second one was to save this meal,
-                  reopen the editor, and scan into an unrelated new entry —
-                  exactly the "muss erst eine Mahlzeit anlegen" complaint. */}
-              <button
-                type="button"
-                onClick={openBarcodeScanner}
-                className="flex items-center justify-center gap-1.5 rounded-2xl border border-line py-2.5 text-sm font-medium text-ink-soft transition hover:bg-bg"
-              >
-                <BarcodeIcon className="h-4 w-4" />
-                Weiteres Produkt scannen
-              </button>
-
-              {barcodeLoadError && <p className="text-sm font-medium text-danger">{barcodeLoadError}</p>}
-
-              <button
-                type="button"
-                onClick={handleSave}
-                disabled={saving}
-                className="glass-accent mt-2 flex items-center justify-center rounded-2xl px-4 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {saving ? 'Speichern…' : 'Speichern'}
-              </button>
-
-              {error && <p className="text-sm font-medium text-danger">{error}</p>}
+              {error && step === 'review' && <p className="text-sm font-medium text-danger">{error}</p>}
             </div>
           </div>
         </div>
       </div>
+
+      {viewerIndex !== null && (
+        <PhotoViewer photos={photos} startIndex={viewerIndex} onClose={() => setViewerIndex(null)} />
+      )}
+      {appending && (
+        <MealEditor date={mealDate} defaultMealType={mealType} onAppend={handleAppend} onClose={() => setAppending(false)} />
+      )}
     </>
   )
 }
@@ -1187,6 +1337,14 @@ function BarcodeIcon({ className = 'h-5 w-5' }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className={className}>
       <path strokeLinecap="round" d="M4 5v14M8 5v14M11 5v14M13 5v14M16 5v14M20 5v14" />
+    </svg>
+  )
+}
+
+function PlusIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} className="h-5 w-5">
+      <path strokeLinecap="round" d="M12 5v14M5 12h14" />
     </svg>
   )
 }
