@@ -23,6 +23,10 @@ const ELEVATED_SCORE_THRESHOLD = 60
  * numbers actually asked for: Ø Tage/Krankheit, wann zuletzt krank, und der
  * durchschnittliche Verlauf. Tapping opens SusceptibilitySheet for the full
  * breakdown and illness history.
+ *
+ * v2.7: the card itself shows ONLY the score and the three numbers (explicit
+ * request) — the AI's reasoning paragraph and the "kein API-Key" status line
+ * moved into SusceptibilitySheet, which is where every explanation lives now.
  */
 export function SusceptibilityCard() {
   const episodes = useIllnessEpisodes()
@@ -52,26 +56,15 @@ export function SusceptibilityCard() {
             <h2 className="text-sm font-semibold text-ink">Krankheit</h2>
           </div>
           <span className="flex items-center gap-1.5">
-            {run != null && (
-              <span className="flex items-baseline gap-1">
-                <span className="hero-num text-lg" style={{ color: elevated ? 'var(--color-warning)' : 'var(--color-ink)' }}>
-                  {run.score}
-                </span>
-                <span className="text-xs font-medium text-ink-soft">/ 100</span>
+            <span className="flex items-baseline gap-1">
+              <span className="hero-num text-lg" style={{ color: elevated ? 'var(--color-warning)' : 'var(--color-ink)' }}>
+                {run != null ? run.score : '–'}
               </span>
-            )}
+              <span className="text-xs font-medium text-ink-soft">/ 100</span>
+            </span>
             <ChevronIcon direction="right" className="h-4 w-4 shrink-0 text-ink-faint" />
           </span>
         </div>
-
-        {run == null ? (
-          <p className="text-xs text-ink-soft">
-            Anfälligkeits-Score wird berechnet, sobald ein API-Key hinterlegt ist — läuft danach automatisch einmal
-            pro Woche im Hintergrund mit.
-          </p>
-        ) : (
-          <p className="mb-3 text-xs text-ink-soft">{run.reasoning}</p>
-        )}
 
         <div className="grid grid-cols-3 gap-2 text-center">
           <Stat label="Ø Tage/Krankheit" value={avgDuration === null ? '–' : avgDuration.toFixed(1)} />

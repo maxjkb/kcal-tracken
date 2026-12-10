@@ -181,6 +181,14 @@
      badge, a macro ring) never appear together, but a dedicated token keeps
      the meanings independently adjustable later. */
   --color-good: #2fae63;
+  /* v2.7: identity colors for the three Statistik tiles that aren't a
+     macro — only used by the jump row's icons (explicit request: "mehr mit
+     den passenden Farben" for that row), so every icon there carries its
+     topic's hue the way the four macro icons already did. None reuses a
+     macro hue or --color-warning, which keeps its "Überschuss" meaning. */
+  --color-stats-micro: #af52de;
+  --color-stats-supp: #00a39a;
+  --color-stats-illness: #5856d6;
 
   /*
    * Micronutrient identity colors — the Statistik page's micronutrient bars
@@ -364,6 +372,9 @@ body {
     --color-danger: #ff453a;
     --color-warning: #e08f85;
     --color-good: #4ecf8a;
+    --color-stats-micro: #bf5af2;
+    --color-stats-supp: #40d0c3;
+    --color-stats-illness: #7d7aff;
 
     /* v2: same hues as the light-mode block above, solved for ≥9:1 contrast
        on black instead of ≥3.4:1 on white (see that block's comment for the

@@ -17,7 +17,6 @@ import { GlassSurface } from '../glass/GlassSurface'
 import { MacroIcon, type MacroType } from '../components/MacroIcon'
 import { MacroTrendCard } from '../components/MacroTrendCard'
 import { SusceptibilityCard } from '../components/SusceptibilityCard'
-import { ThermometerIcon } from '../components/SickDayButton'
 import { SupplementScoreCard } from '../components/SupplementScoreCard'
 import { MicronutrientBars } from '../components/MicronutrientBars'
 import { useMicronutrientOverview } from '../hooks/useMicronutrients'
@@ -135,7 +134,6 @@ export function StatsPage() {
   }
 
   const MicroIcon = STATS_TILE_META.micronutrients.icon
-  const SuppScoreIcon = STATS_TILE_META.suppScore.icon
 
   return (
     <div className="mx-auto max-w-lg px-4 pb-28">
@@ -180,9 +178,11 @@ export function StatsPage() {
         </GlassSurface>
       </div>
 
-      {/* Jump row — plain icons on a small neutral chip, deliberately not a
-          big tile of their own (explicit request): this is navigation, not
-          content. Order mirrors the feed's own current order below. */}
+      {/* Jump row — icons on a small neutral chip, deliberately not a big
+          tile of their own (explicit request): this is navigation, not
+          content. Order mirrors the feed's own current order below. Each
+          icon carries its topic's identity color (v2.7, explicit request —
+          the chip itself stays neutral so the color reads as the icon's). */}
       <div className="mb-6 flex flex-wrap justify-center gap-2">
         {layout.map((key) => {
           const Icon = STATS_TILE_META[key].icon
@@ -192,7 +192,8 @@ export function StatsPage() {
               type="button"
               onClick={() => scrollToTile(key)}
               aria-label={`Zu ${STATS_TILE_META[key].label} springen`}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-surface text-ink-soft shadow-sm shadow-black/5 active:scale-95"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-surface shadow-sm shadow-black/5 active:scale-95"
+              style={{ color: `var(${STATS_TILE_META[key].colorVar})` }}
             >
               <Icon className="h-4 w-4" />
             </button>
@@ -228,24 +229,14 @@ export function StatsPage() {
                 onDrillDown={handleDrillDown}
               />
             )}
-            {key === 'suppScore' && (
-              <>
-                <SupplementScoreCard />
-                <p className="mt-1.5 flex items-center justify-center gap-1 text-center text-[10px] text-ink-faint">
-                  <SuppScoreIcon className="h-3 w-3" />
-                  Unabhängig vom oben gewählten Zeitraum — läuft seit Beginn durchgehend mit.
-                </p>
-              </>
-            )}
-            {key === 'illness' && (
-              <>
-                <SusceptibilityCard />
-                <p className="mt-1.5 flex items-center justify-center gap-1 text-center text-[10px] text-ink-faint">
-                  <ThermometerIcon className="h-3 w-3" />
-                  Unabhängig vom oben gewählten Zeitraum — der Score aktualisiert sich höchstens einmal pro Woche.
-                </p>
-              </>
-            )}
+            {/* No "unabhängig vom Zeitraum" captions under these any more
+                (v2.7, explicit request: hints only behind an (i)) — the
+                Mikronährstoffe note moved into its existing (i), the
+                Krankheit note into SusceptibilitySheet's explanation, and
+                the Supp-Score's was dropped (its own sheet already leads
+                with "Gesamt, seit Beginn"). */}
+            {key === 'suppScore' && <SupplementScoreCard />}
+            {key === 'illness' && <SusceptibilityCard />}
             {key === 'micronutrients' && (
               <GlassSurface rim={24} className="glass-subtle glass-subtle-themed rounded-3xl p-5 shadow-sm shadow-black/5">
                 <div className="mb-3 flex items-center gap-1.5">
@@ -255,9 +246,6 @@ export function StatsPage() {
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-soft">Mikronährstoffe</h3>
                 </div>
                 <MicronutrientBars overview={microOverview} />
-                <p className="mt-2 text-[10px] text-ink-faint">
-                  Unabhängig vom oben gewählten Zeitraum — zeigt immer die letzten Wochen.
-                </p>
               </GlassSurface>
             )}
           </div>
