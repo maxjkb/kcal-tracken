@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { REDUCED_MOTION_TRANSITION, SPRING_SNAPPY } from '../lib/motionTokens'
 import { useLocation } from 'react-router-dom'
 import { useMeal, useMealsForDate } from '../hooks/useMeals'
 import { MEAL_TYPE_LABELS, MEAL_TYPE_ORDER, toLocalDateKey, type Meal, type MealType } from '../lib/db'
@@ -54,6 +56,7 @@ export function FeedPage() {
   // Arriving here via a Stats drill-down (clicking a day in the Woche chart)
   // passes the target day through router state — otherwise default to today.
   const location = useLocation()
+  const prefersReducedMotion = useReducedMotion()
   const drillDownDateKey = (location.state as { dateKey?: string } | null)?.dateKey
   const [dateKey, setDateKey] = useState(() => drillDownDateKey ?? toLocalDateKey(new Date()))
   const meals = useMealsForDate(dateKey)
@@ -166,13 +169,34 @@ export function FeedPage() {
                   className="flex w-full items-center gap-2"
                 >
                   <MealTypeBadge type={type} size="sm" />
-                  <h2 className="text-lg font-semibold text-ink">{MEAL_TYPE_LABELS[type]}</h2>
+                  <h2 className="min-w-0 truncate text-lg font-semibold text-ink">{MEAL_TYPE_LABELS[type]}</h2>
+                  {/* Expanded, the totals move up into the title row (v2.7,
+                      explicit request: "Nährwerte insgesamt" next to the
+                      title) — the macro row below is collapsed-only, so
+                      without this an open tile showed its meals but no sum. */}
+                  <AnimatePresence initial={false}>
+                    {isOpen && (
+                      <motion.span
+                        key="totals"
+                        className="ml-auto flex shrink-0 items-center gap-0.5"
+                        initial={{ opacity: 0, scale: 0.9 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.9 }}
+                        transition={prefersReducedMotion ? REDUCED_MOTION_TRANSITION : SPRING_SNAPPY}
+                      >
+                        <MacroBadge type="kcal" value={typeTotals.kcal} size="xs" />
+                        <MacroBadge type="protein" value={typeTotals.protein} size="xs" />
+                        <MacroBadge type="carbs" value={typeTotals.carbs} size="xs" />
+                        <MacroBadge type="fat" value={typeTotals.fat} size="xs" />
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                   <svg
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
                     strokeWidth={2.2}
-                    className={`ml-auto h-4 w-4 shrink-0 text-ink-soft transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                    className={`${isOpen ? '' : 'ml-auto'} h-4 w-4 shrink-0 text-ink-soft transition-transform ${isOpen ? 'rotate-180' : ''}`}
                   >
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
                   </svg>

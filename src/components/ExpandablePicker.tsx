@@ -163,7 +163,9 @@ export function ExpandablePicker<T extends string>({
                   />
                 )}
                 <span className={`relative z-10 flex items-center justify-center ${i === highlightIndex ? 'text-section' : 'text-ink-soft'}`}>
-                  <o.icon className="h-4 w-4" />
+                  {/* h-5 (v2.7, explicit request "größer"): the expanded row
+                      is icon-only, so the glyph is the whole label. */}
+                  <o.icon className="h-5 w-5" />
                 </span>
                 <span className="sr-only">{o.label}</span>
               </button>

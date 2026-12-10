@@ -16,13 +16,22 @@ function MicronutrientIcon({ className = 'h-4 w-4' }: { className?: string }) {
   )
 }
 
-/** One tile's icon + short label — the reorder sheet and the jump-row both key off this, so a new tile only ever needs one entry here. */
-export const STATS_TILE_META: Record<StatsTileKey, { label: string; icon: ComponentType<{ className?: string }> }> = {
-  kcal: { label: 'Kalorien', icon: (p) => <MacroIcon type="kcal" {...p} /> },
-  suppScore: { label: 'Supp-Score', icon: TrophyIcon },
-  illness: { label: 'Krankheit', icon: ThermometerIcon },
-  micronutrients: { label: 'Mikronährstoffe', icon: MicronutrientIcon },
-  carbs: { label: 'Kohlenhydrate', icon: (p) => <MacroIcon type="carbs" {...p} /> },
-  protein: { label: 'Protein', icon: (p) => <MacroIcon type="protein" {...p} /> },
-  fat: { label: 'Fett', icon: (p) => <MacroIcon type="fat" {...p} /> },
+/**
+ * One tile's icon + short label + identity color — the reorder sheet and the
+ * jump-row both key off this, so a new tile only ever needs one entry here.
+ * `colorVar` is the CSS custom property the jump row tints that tile's icon
+ * with (v2.7): the four macros reuse their own nutrient color, the other
+ * three got dedicated --color-stats-* tokens (index.css).
+ */
+export const STATS_TILE_META: Record<
+  StatsTileKey,
+  { label: string; icon: ComponentType<{ className?: string }>; colorVar: string }
+> = {
+  kcal: { label: 'Kalorien', icon: (p) => <MacroIcon type="kcal" {...p} />, colorVar: '--color-kcal' },
+  suppScore: { label: 'Supp-Score', icon: TrophyIcon, colorVar: '--color-stats-supp' },
+  illness: { label: 'Krankheit', icon: ThermometerIcon, colorVar: '--color-stats-illness' },
+  micronutrients: { label: 'Mikronährstoffe', icon: MicronutrientIcon, colorVar: '--color-stats-micro' },
+  carbs: { label: 'Kohlenhydrate', icon: (p) => <MacroIcon type="carbs" {...p} />, colorVar: '--color-carbs' },
+  protein: { label: 'Protein', icon: (p) => <MacroIcon type="protein" {...p} />, colorVar: '--color-protein' },
+  fat: { label: 'Fett', icon: (p) => <MacroIcon type="fat" {...p} />, colorVar: '--color-fat' },
 }

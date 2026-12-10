@@ -38,16 +38,18 @@ export function MacroBadge({
 }: {
   type: MacroType
   value: number
-  size?: 'sm' | 'md'
+  /** `xs` (v2.7): the four-in-a-header-row size, for a meal-time tile's title row on Heute. */
+  size?: 'xs' | 'sm' | 'md'
   /** Extra classes — a caller can still override the width, but every existing call site leaves it at the shared default. */
   className?: string
 }) {
-  const width = size === 'sm' ? 'w-11 py-0.5' : 'w-14 py-1'
-  const text = size === 'sm' ? 'text-[10px]' : 'text-xs'
-  const icon = size === 'sm' ? 'h-2.5 w-2.5' : 'h-3 w-3'
+  const width = size === 'xs' ? 'w-8 py-0.5' : size === 'sm' ? 'w-11 py-0.5' : 'w-14 py-1'
+  const text = size === 'xs' ? 'text-[9px] leading-tight' : size === 'sm' ? 'text-[10px]' : 'text-xs'
+  const icon = size === 'xs' ? 'h-2 w-2' : size === 'sm' ? 'h-2.5 w-2.5' : 'h-3 w-3'
+  const gap = size === 'xs' ? 'gap-0.5' : 'gap-1'
   return (
     <span
-      className={`inline-flex items-center justify-center gap-1 rounded-full font-semibold ${BADGE_BG[type]} ${BADGE_TEXT} ${width} ${text} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center ${gap} rounded-full font-semibold ${BADGE_BG[type]} ${BADGE_TEXT} ${width} ${text} ${className}`}
     >
       <MacroIcon type={type} className={icon} />
       {Math.round(value)}

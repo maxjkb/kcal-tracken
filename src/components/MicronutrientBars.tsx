@@ -104,6 +104,9 @@ export function MicronutrientBars({ overview }: { overview: MicronutrientOvervie
         <InfoButton label="Wie werden Mikronährstoffe geschätzt?" title="Wie wird das geschätzt?">
           Grobe KI-Schätzung aus {overview.daysWithEstimate} erfassten Tagen — neuere Tage zählen stärker, ältere
           verblassen graduell statt schlagartig zu verschwinden. Kein Ersatz für eine Blutuntersuchung.
+          <br />
+          <br />
+          Unabhängig vom oben gewählten Zeitraum — zeigt immer die letzten Wochen.
         </InfoButton>
       </div>
     </div>

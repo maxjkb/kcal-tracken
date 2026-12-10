@@ -16,6 +16,8 @@ const DISMISS_DISTANCE = 100
 const TAP_SLOP = 8
 /** Below this the touch is still a tap, and its default action (focusing a field) must survive. */
 const TOUCH_INTENT_SLOP = 3
+/** Resistance scale for a held sheet pulled below its peek (see `data-sheet-hold`): it gives a little, then stops. */
+const HOLD_RUBBERBAND_PX = 120
 
 /** Apple's scroll-deceleration projection — where a flick would come to rest. */
 function project(velocity: number, decelerationRate = 0.995): number {
@@ -190,7 +192,14 @@ export function Sheet({
    * sheet needs, because the thing that has to stay on screen (the text
    * field) sits at its BOTTOM. Dragging up grows the sheet with the finger
    * and the content above the field comes into view; dragging back down
-   * returns to the peek before a further pull dismisses.
+   * shrinks it with the finger to the peek, and only a further pull past
+   * the peek dismisses.
+   *
+   * A child marked `data-sheet-hold` (read at touch-down) blocks that last
+   * step: the sheet still collapses to its peek, but a pull beyond it only
+   * rubber-bands and springs back. For a compose sheet that already holds
+   * typed text — the field has to stay on screen (v2.7, explicit request);
+   * the grip's tap still closes it deliberately.
    */
   collapsible?: boolean
   /**
@@ -259,6 +268,7 @@ export function Sheet({
    * it grew itself).
    */
   const peekPx = useRef<number | null>(null)
+  const expandRef = useRef<() => void>(() => {})
   const prefersReducedMotion = useReducedMotion()
   // Read from inside requestClose, which is a stable useCallback([]) — a
   // captured boolean would be whatever it was on first render.
@@ -416,15 +426,34 @@ export function Sheet({
    */
   const remeasurePeek = useCallback(() => {
     if (!collapsible || expandedRef.current || gesture.current?.phase === 'dragging') return
-    const sheet = sheetRef.current
-    const collapsing = sheet?.querySelector('[data-sheet-collapse]')
-    if (!sheet || !collapsing) return
-    const peek = sheet.getBoundingClientRect().height - collapsing.getBoundingClientRect().height
+    const peek = measurePeek()
+    if (peek == null) return
     if (peekPx.current != null && Math.abs(peek - peekPx.current) < 1) return
     peekPx.current = peek
     settling.current?.stop()
     settling.current = animate(height, peek, SPRING_DEFAULT)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [collapsible, height])
+
+  /** The collapsed height the sheet's current content asks for — see remeasurePeek. Null when there's no collapse region to subtract. */
+  function measurePeek(): number | null {
+    const sheet = sheetRef.current
+    const collapsing = sheet?.querySelector('[data-sheet-collapse]')
+    if (!sheet || !collapsing) return null
+    // Measured at the sheet's NATURAL height, not its current one: while
+    // collapsed the sheet is pinned to the old peek, the scrolling middle is
+    // already squeezed to zero, and "sheet minus middle" just reads that old
+    // peek straight back — a docked row that grew (a progress bar appearing,
+    // the field wrapping) was clipped off the bottom instead of growing the
+    // sheet (v2.7 fix). A direct style write, not `height.set('auto')`: a
+    // MotionValue renders on the next frame, so the read right after it would
+    // still see the pinned height.
+    const pinned = sheet.style.height
+    sheet.style.height = 'auto'
+    const peek = sheet.getBoundingClientRect().height - collapsing.getBoundingClientRect().height
+    sheet.style.height = pinned
+    return peek
+  }
 
   // Keeps the collapsed height in step with whatever the docked row actually
   // needs. Two triggers, because a size change can happen two different ways:
@@ -441,7 +470,22 @@ export function Sheet({
     if (!sheet) return
     let currentMarker: Element | null = null
     const markerObserver = new ResizeObserver(remeasurePeek)
+    // v2.7: the open sheet follows its content, too. Without this an expanded
+    // sheet kept the height it opened with — content added afterwards (the
+    // meal editor appending ingredients via its Plus button, Zutaten folding
+    // open) slid in underneath the docked row and needed a scroll to find.
+    // Watches the first child of the collapse region currently on screen.
+    let currentContent: Element | null = null
+    const contentObserver = new ResizeObserver(() => {
+      if (expandedRef.current) expandRef.current()
+    })
     function syncMarker() {
+      const content = sheet!.querySelector('[data-sheet-collapse]')?.firstElementChild ?? null
+      if (content !== currentContent) {
+        contentObserver.disconnect()
+        currentContent = content
+        if (content) contentObserver.observe(content)
+      }
       const marker = sheet!.querySelector('[data-sheet-peek]')
       if (marker === currentMarker) return
       markerObserver.disconnect()
@@ -451,9 +495,17 @@ export function Sheet({
     }
     syncMarker()
     const structureObserver = new MutationObserver(syncMarker)
-    structureObserver.observe(sheet, { childList: true, subtree: true })
+    // `attributes` too: the meal editor moves its collapse/peek markers
+    // between steps by toggling the attributes, not by swapping nodes.
+    structureObserver.observe(sheet, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-sheet-collapse', 'data-sheet-peek'],
+    })
     return () => {
       markerObserver.disconnect()
+      contentObserver.disconnect()
       structureObserver.disconnect()
     }
   }, [collapsible, remeasurePeek])
@@ -560,6 +612,11 @@ export function Sheet({
     pointerId: number
     /** Decided at touch-down: is a downward pull here a dismiss, or does content need scrolling back first? */
     canPullDown: boolean
+    /** Collapsible only: the sheet's height at touch-down, and whether it was expanded then. */
+    startHeight: number
+    startedExpanded: boolean
+    /** A `data-sheet-hold` marker was present at touch-down — no drag-dismiss (see `collapsible`). */
+    held: boolean
     phase: 'undecided' | 'dragging' | 'abandoned'
   } | null>(null)
 
@@ -645,6 +702,11 @@ export function Sheet({
     // later close request a no-op.
     closeRequested.current = false
     setDismissing(false)
+    // An expanded sheet skipped peek re-measuring while open (remeasurePeek),
+    // and what's docked may have changed meanwhile — the meal editor's review
+    // step docks a much taller row than its input step. Fresh, right before a
+    // pull might need it.
+    if (collapsible && expandedRef.current) peekPx.current = measurePeek() ?? peekPx.current
     gesture.current = {
       startX: event.clientX,
       startY: event.clientY,
@@ -654,6 +716,9 @@ export function Sheet({
       velocity: 0,
       pointerId: event.pointerId,
       canPullDown: canPullDownFrom(event.target as HTMLElement),
+      startHeight: typeof height.get() === 'number' ? (height.get() as number) : (sheetRef.current?.offsetHeight ?? 0),
+      startedExpanded: expandedRef.current,
+      held: collapsible && Boolean(sheetRef.current?.querySelector('[data-sheet-hold]')),
       phase: 'undecided',
     }
   }
@@ -691,14 +756,34 @@ export function Sheet({
     // instead of sliding it — the text field has to stay put at the bottom
     // while the content above it comes into view (apple-design §2: touch and
     // content move together).
-    if (collapsible && !expandedRef.current && dy < 0) {
+    if (collapsible && !g.startedExpanded && dy < 0) {
       const grown = Math.min((peekPx.current ?? 0) - dy, maxSheetHeight())
       height.set(grown)
       return
     }
+    // The way back: an expanded collapsible sheet pulled down SHRINKS with
+    // the finger, down to its peek — the docked row stays at the bottom the
+    // whole way, only the content above it folds away (v2.7: this used to
+    // slide the whole expanded sheet down and dismiss it, skipping the peek
+    // entirely). Only past the peek does `y` take over, as the pull-to-
+    // dismiss it always was — or a rubber-band, for a held sheet.
+    if (collapsible && g.startedExpanded) {
+      const peek = peekPx.current ?? 0
+      const target = Math.min(g.startHeight - dy, maxSheetHeight())
+      if (target >= peek) {
+        height.set(target)
+        y.set(0)
+        return
+      }
+      height.set(peek)
+      const past = peek - target
+      y.set(g.held ? rubberband(past, HOLD_RUBBERBAND_PX) : past)
+      return
+    }
     // 1:1 within range, progressive resistance past the largest detent.
     const next = g.startOffset + dy
-    y.set(next >= 0 ? next : rubberband(next, window.innerHeight * 0.06))
+    if (next >= 0) y.set(g.held ? rubberband(next, HOLD_RUBBERBAND_PX) : next)
+    else y.set(rubberband(next, window.innerHeight * 0.06))
   }
 
   /**
@@ -763,13 +848,34 @@ export function Sheet({
    * has nothing to render while it's true.
    */
   const expandNow = useCallback(() => {
-    if (!collapsible || expandedRef.current) return
+    if (!collapsible) return
+    // "Open" is peek + content, so a stale peek (measured for a different
+    // docked row — the meal editor's input step vs its review step) sizes
+    // the open sheet wrong too. Fresh before every expand/refit.
+    if (gesture.current?.phase !== 'dragging') peekPx.current = measurePeek() ?? peekPx.current
+    if (expandedRef.current) {
+      // Already open: refit to what's on screen now — a step change can make
+      // the content shorter or taller than when the sheet first opened, and
+      // a stale height shows up as empty space or a needless scroll.
+      if (gesture.current?.phase === 'dragging') return
+      const full = maxSheetHeight()
+      const current = height.get()
+      if (typeof current === 'number' && Math.abs(current - full) < 1) return
+      settling.current?.stop()
+      settling.current = animate(height, full, reducedMotionRef.current ? REDUCED_MOTION_TRANSITION : SPRING_DEFAULT)
+      return
+    }
     settling.current?.stop()
     expandedRef.current = true
     setExpanded(true)
     settling.current = animate(height, maxSheetHeight(), reducedMotionRef.current ? REDUCED_MOTION_TRANSITION : SPRING_DEFAULT)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [collapsible, height])
+
+  // For the content observer above, which is set up before expandNow exists.
+  useEffect(() => {
+    expandRef.current = expandNow
+  }, [expandNow])
 
   /**
    * Release of a peek-height drag: project where the throw was heading
@@ -800,8 +906,8 @@ export function Sheet({
   }
 
   /** Snap to the nearest detent, or dismiss if thrown past the smallest one. */
-  function settle(velocity: number) {
-    if (collapsible && !expandedRef.current) {
+  function settle(velocity: number, held: boolean) {
+    if (collapsible) {
       // A downward drag on a still-peeked sheet moves `y`, not `height` (see
       // handlePointerMove's fallthrough) — `settlePeek` below only ever
       // decides peek-vs-expand from `height`, so without this check a drag
@@ -815,8 +921,11 @@ export function Sheet({
       // does, using 0 as "smallest": a peeked sheet has no detents of its
       // own to rest at in `y`, only "not dragged" (0) or "being dragged
       // away".
+      // Also the path for a drag that STARTED expanded (see handlePointerMove's
+      // shrink branch): it ends either above the peek (height decides, via
+      // settlePeek) or pulled past it (`y` > 0, dismiss-or-return decided here).
       const draggedY = y.get()
-      if (draggedY > 0 && draggedY + project(velocity) > DISMISS_DISTANCE) {
+      if (draggedY > 0 && !held && draggedY + project(velocity) > DISMISS_DISTANCE) {
         closeRequested.current = true
         setDismissing(true)
         settling.current = animate(y, (sheetRef.current?.offsetHeight ?? window.innerHeight) + 40, {
@@ -887,7 +996,7 @@ export function Sheet({
     // release at the wrong position was the second half of the iOS bug —
     // the sheet sprang back because `dy` came out far too small. The tracked
     // position and velocity are always the real ones.
-    settle(g.velocity)
+    settle(g.velocity, g.held)
   }
 
   const handleDownAt = useRef<{ x: number; y: number } | null>(null)
@@ -898,6 +1007,11 @@ export function Sheet({
         <div
           className="fixed inset-0 z-50 flex items-end justify-center transition-[padding-bottom] duration-150 ease-out sm:items-center"
           style={{ paddingBottom: keyboardOffset }}
+          // Lets a docked row drop its safe-area padding while the keyboard
+          // is up (`.sheet-dock-pad`, index.css) — the home indicator is
+          // behind the keyboard then, and the padding would leave a gap
+          // between the field and the keyboard.
+          data-keyboard={keyboardOffset > 0 ? 'open' : undefined}
         >
           <motion.div
             className="absolute inset-0 bg-ink/30 backdrop-blur-sm"

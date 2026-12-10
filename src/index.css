@@ -181,6 +181,14 @@
      badge, a macro ring) never appear together, but a dedicated token keeps
      the meanings independently adjustable later. */
   --color-good: #2fae63;
+  /* v2.7: identity colors for the three Statistik tiles that aren't a
+     macro — only used by the jump row's icons (explicit request: "mehr mit
+     den passenden Farben" for that row), so every icon there carries its
+     topic's hue the way the four macro icons already did. None reuses a
+     macro hue or --color-warning, which keeps its "Überschuss" meaning. */
+  --color-stats-micro: #af52de;
+  --color-stats-supp: #00a39a;
+  --color-stats-illness: #5856d6;
 
   /*
    * Micronutrient identity colors — the Statistik page's micronutrient bars
@@ -364,6 +372,9 @@ body {
     --color-danger: #ff453a;
     --color-warning: #e08f85;
     --color-good: #4ecf8a;
+    --color-stats-micro: #bf5af2;
+    --color-stats-supp: #40d0c3;
+    --color-stats-illness: #7d7aff;
 
     /* v2: same hues as the light-mode block above, solved for ≥9:1 contrast
        on black instead of ≥3.4:1 on white (see that block's comment for the
@@ -956,6 +967,50 @@ input[type="number"] {
 }
 
 /* --- Bouncing-dots "working" indicator, shown on buttons while an AI call runs --- */
+
+/* v2.7: bottom padding for a sheet's docked input row — the field sits
+   flush on the screen's bottom edge (just clear of the home indicator), and
+   flush on the keyboard once it's up, where the safe-area inset would only
+   add a gap (explicit request: "bündig auf dem unteren Bildschirmrand bzw.
+   bündig auf der Tastatur"). Sheet.tsx sets data-keyboard on its wrapper. */
+.sheet-dock-pad {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+[data-keyboard='open'] .sheet-dock-pad {
+  padding-bottom: 0.5rem;
+}
+
+/* v2.7: indeterminate progress — a segment sliding across the track for as
+   long as the estimate runs, instead of a simulated percentage that stalled
+   at ~92% or claimed 90% while already done (explicit request). */
+.progress-indeterminate {
+  position: absolute;
+  inset-block: 0;
+  width: 40%;
+  border-radius: 9999px;
+  background: var(--color-accent);
+  animation: progress-slide 1.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes progress-slide {
+  from {
+    left: -40%;
+  }
+  to {
+    left: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-indeterminate {
+    left: 0;
+    width: 100%;
+    animation: progress-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes progress-pulse {
+    50% {
+      opacity: 0.4;
+    }
+  }
+}
 
 @keyframes dot-bounce {
   0%,
