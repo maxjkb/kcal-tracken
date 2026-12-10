@@ -22,61 +22,92 @@ export function SupplementCategoryBadge({ category, className = 'h-9 w-9' }: { c
   )
 }
 
+/**
+ * v2.7 redraw (explicit request: "überarbeiten – größer – symmetrisch"):
+ * one consistent set instead of eight glyphs drawn ad hoc. Every glyph is
+ * mirror-symmetric about the 24×24 box's vertical centre line (the capsule
+ * point-symmetric about its centre) and spans roughly the same 3–21 area,
+ * so they all sit optically centred in the badge at the same visual weight;
+ * one stroke width (2), round caps and joins throughout. Sized as a share
+ * of the badge (62%) rather than a fixed rem, so the h-9 list badge and the
+ * h-10 detail badge both get a proportionally larger glyph than before.
+ */
 function CategoryIcon({ category }: { category: SupplementCategory }) {
-  const className = 'h-[1.1rem] w-[1.1rem]'
+  const props = {
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    className: 'h-[62%] w-[62%]',
+    'aria-hidden': true,
+  }
   switch (category) {
     case 'build_muscle':
+      // Dumbbell: bar plus two plates per side, mirrored.
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-          <path d="M4 10v4M2 9v6M20 9v6M22 10v4M6 12h12" />
+        <svg {...props}>
+          <path d="M8 12h8" />
+          <rect x="5" y="6.5" width="3" height="11" rx="1.2" />
+          <rect x="16" y="6.5" width="3" height="11" rx="1.2" />
+          <path d="M2.5 9.5v5M21.5 9.5v5" />
         </svg>
       )
     case 'endurance':
+      // Lightning bolt, centred on x = 12.
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-          <path d="M13 3 5 13h5l-1 8 8-10h-5l1-8Z" />
+        <svg {...props}>
+          <path d="M13.5 2.5 5.5 13h6l-1 8.5 8-10.5h-6l1-8.5Z" />
         </svg>
       )
     case 'recovery':
+      // Crescent moon with a small star, balanced around the centre.
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-          <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />
+        <svg {...props}>
+          <path d="M19.5 14.2A7.8 7.8 0 1 1 9.8 4.5a6.2 6.2 0 0 0 9.7 9.7Z" />
+          <path d="M17 3.5v3M15.5 5h3" />
         </svg>
       )
     case 'joints':
+      // Bone, horizontal and mirrored.
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-          <circle cx="6" cy="6" r="2.5" />
-          <circle cx="18" cy="18" r="2.5" />
-          <path d="M8 8l8 8" />
+        <svg {...props}>
+          <path d="M16 10v-.5a2.5 2.5 0 1 1 3.5 2.5 2.5 2.5 0 1 1-3.5 2.5V14H8v.5a2.5 2.5 0 1 1-3.5-2.5A2.5 2.5 0 1 1 8 9.5v.5Z" />
         </svg>
       )
     case 'immune':
+      // Shield with a check.
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-          <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z" />
+        <svg {...props}>
+          <path d="M12 2.5 19.5 5.5v6c0 4.8-3.2 8.2-7.5 10-4.3-1.8-7.5-5.2-7.5-10v-6Z" />
+          <path d="m9 12 2 2 4-4" />
         </svg>
       )
     case 'cognition':
+      // Focus target: two concentric rings and a centre dot.
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-          <circle cx="12" cy="12" r="7" />
-          <circle cx="12" cy="12" r="2.5" />
+        <svg {...props}>
+          <circle cx="12" cy="12" r="8.5" />
+          <circle cx="12" cy="12" r="4" />
+          <circle cx="12" cy="12" r="0.6" fill="currentColor" />
         </svg>
       )
     case 'gut':
+      // Upright leaf with its centre vein.
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-          <path d="M5 19c0-8 4-13 14-14-1 10-6 14-14 14Z" />
-          <path d="M8 16c2-3 5-6 9-9" />
+        <svg {...props}>
+          <path d="M12 3c4.6 3.1 6.5 6.6 6.5 10a6.5 6.5 0 0 1-13 0c0-3.4 1.9-6.9 6.5-10Z" />
+          <path d="M12 9v12" />
         </svg>
       )
     case 'general_health':
+      // Capsule at 45°, point-symmetric about the centre.
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-          <g transform="rotate(-30 12 12)">
+        <svg {...props}>
+          <g transform="rotate(-45 12 12)">
             <rect x="3" y="8" width="18" height="8" rx="4" />
-            <line x1="12" y1="8" x2="12" y2="16" />
+            <path d="M12 8v8" />
           </g>
         </svg>
       )

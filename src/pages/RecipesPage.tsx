@@ -173,7 +173,9 @@ function CategoryTile({ type, count }: { type: MealType; count: number; maxCount
     >
       <MealTypeBadge type={type} size="lg" />
       <p className="font-display text-base font-bold text-ink">{MEAL_TYPE_LABELS[type]}</p>
-      <span aria-hidden="true" className="hero-num mt-auto text-3xl" style={{ color }}>
+      {/* text-xl (v2.7, explicit request "kleiner"): the count is supporting
+          information, the category name is what the tile is for. */}
+      <span aria-hidden="true" className="hero-num mt-auto text-xl" style={{ color }}>
         {count}
       </span>
     </GlassSurface>
