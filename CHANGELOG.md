@@ -16,6 +16,16 @@ während diese Datei ab 1.14.0 liegen blieb; damit stehen beide wieder auf demse
 Stand. Die Git-Tags aus dem Absatz darüber sind in demselben Zeitraum ebenfalls
 ausgeblieben: der letzte gesetzte ist `v1.2.1`.
 
+## [2.7.0] - 2026-12-10
+
+- Statistik: die Sprung-Icons oben tragen jetzt die Farbe ihres Themas. Die Hinweise „Unabhängig vom Zeitraum" stehen nicht mehr unter den Kacheln, sondern im jeweiligen Info-Button.
+- Krankheits-Kachel aufgeräumt: nur noch Score und drei Kennzahlen. Das Detail-Sheet erklärt den Score und zeigt die Krankheitstage in einem Monatskalender — ein Tipp auf einen kranken Tag öffnet ihn direkt.
+- Mahlzeit hinzufügen neu aufgebaut: das Sheet öffnet nur mit der Textzeile, das Mikrofon sitzt rechts im Kreis und wird zum Senden-Pfeil, sobald Text oder ein Foto da ist. Scan, Rezept und Kamera erscheinen erst beim Aufziehen; die Kamera fragt „Foto aufnehmen" oder „Aus Galerie". Fotos stehen als kleine Vorschauen daneben und lassen sich per × wieder entfernen. Keine Zähler mehr an den Buttons.
+- Ist schon Text eingegeben, klappt das Sheet beim Runterwischen nur noch ein, statt sich zu schließen. Die Textzeile liegt bündig auf dem Bildschirmrand bzw. der Tastatur. Während der Schätzung läuft ein durchgehender Ladebalken.
+- Mahlzeiten-Editor: Datum, Mahlzeit und Speichern sind unten angedockt, Runterwischen klappt Fotos, Titel, Nährwerte und Zutaten ein. Neuer Plus-Button neben Speichern hängt weitere Lebensmittel als Zutaten an. Die Foto-Vorschauen öffnen per Tipp eine Vollbild-Ansicht zum Durchwischen.
+- Heute: eine aufgeklappte Tageszeiten-Kachel zeigt die vier Nährwert-Pillen klein neben ihrem Titel.
+- Supps: Kategorie-Icons komplett neu gezeichnet (größer, symmetrisch), größere Icons in der Auswahl-Kachel. Rezepte: die Anzahl in den Kategorie-Kacheln ist kleiner.
+
 ## [2.6.0] - 2026-09-11
 
 - Kalorienbedarf-Berechnung transparent gemacht: der bestehende Info-Button bei den Körperwerten zeigt jetzt eine live nachvollziehbare, nummerierte Schritt-für-Schritt-Berechnung (BMR, Aktivitätsfaktor, TDEE, Ziel-Anpassung, Protein pro kg) inklusive der zugrundeliegenden wissenschaftlichen Quellen (Mifflin-St Jeor, FAO/WHO/UNU, ISSN, IOM). Die Berechnung selbst war bereits fundiert und wurde nicht verändert.

@@ -17,6 +17,17 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '2.7.0',
+    date: '2026-12-10',
+    highlights: [
+      'Statistik: Sprung-Icons in Themenfarben, die Zeitraum-Hinweise stehen jetzt im Info-Button. Die Krankheits-Kachel zeigt nur noch Score und drei Kennzahlen, das Detail-Sheet einen Monatskalender der Krankheitstage.',
+      'Mahlzeit hinzufügen: öffnet nur mit der Textzeile, das Mikrofon wird zum Senden-Pfeil. Scan, Rezept und Kamera (Foto aufnehmen / Aus Galerie) erscheinen beim Aufziehen, Fotos als kleine Vorschauen mit ×. Mit Text klappt das Sheet beim Runterwischen nur ein. Durchgehender Ladebalken bei der Schätzung.',
+      'Mahlzeiten-Editor: Datum, Mahlzeit und Speichern unten angedockt, Runterwischen klappt den Rest ein. Neuer Plus-Button hängt weitere Lebensmittel an. Foto-Vorschauen öffnen eine Vollbild-Ansicht zum Durchwischen.',
+      'Heute: aufgeklappte Tageszeiten zeigen die vier Nährwert-Pillen neben dem Titel.',
+      'Supps: neu gezeichnete Kategorie-Icons und größere Auswahl-Icons. Rezepte: kleinere Anzahl in den Kategorie-Kacheln.',
+    ],
+  },
+  {
     version: '2.6.0',
     date: '2026-09-11',
     highlights: [
