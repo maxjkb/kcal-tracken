@@ -8,7 +8,14 @@ import { isSpeechRecognitionSupported, startDictation, type DictationSession } f
  * same blue outline motif either way — only the frame around it changes, so
  * the icon never appears to swap identity as it moves.
  */
-export type DictationButtonVariant = 'inline' | 'floating'
+/**
+ * `inline`: borderless, embedded in a field's corner. `floating`: outlined
+ * 44px circle. `action` (v2.7): the tinted 44px circle ActionButton uses —
+ * for the meal composer, where the mic sits in the same slot the filled
+ * send button takes over once there's text, so it reads as that button's
+ * quieter sibling rather than a different kind of control.
+ */
+export type DictationButtonVariant = 'inline' | 'floating' | 'action'
 
 export function DictationButton({
   onRecordingDone,
@@ -82,10 +89,12 @@ export function DictationButton({
     ? // No frame at all: embedded in the field, a circle around it would read
       // as a second, competing field edge.
       'h-7 w-7'
-    : // Outline rather than a filled circle — the send button beside it is the
-      // one filled control, and two solid circles would compete for the eye.
-      'h-11 w-11 border-[1.5px] border-accent'
-  const resting = inline ? 'text-accent' : 'bg-transparent text-accent'
+    : variant === 'action'
+      ? 'h-11 w-11'
+      : // Outline rather than a filled circle — the send button beside it is the
+        // one filled control, and two solid circles would compete for the eye.
+        'h-11 w-11 border-[1.5px] border-accent'
+  const resting = inline ? 'text-accent' : variant === 'action' ? 'bg-accent/12 text-accent hover:bg-accent/20' : 'bg-transparent text-accent'
 
   return (
     <div className="relative flex flex-col items-end gap-1">

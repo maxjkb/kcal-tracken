@@ -20,6 +20,7 @@ import { useMealSuggestions } from '../hooks/useMeals'
 import type { MealSuggestion } from '../lib/mealSuggestions'
 import { estimateNutrition, cleanUpDictation, GeminiError } from '../lib/gemini'
 import { getApiKey } from '../lib/settings'
+import { isSpeechRecognitionSupported } from '../lib/speech'
 import { describeSaveError } from '../lib/errors'
 import { findUnconfirmedSupplementMatches, type SupplementMatch } from '../lib/supplementTextMatch'
 import { mealTypeToSupplementTimeOfDay } from '../lib/mealTypeGuess'
@@ -27,7 +28,8 @@ import { addMySupplement, toggleSupplementCheck } from '../hooks/useSupplements'
 import { lookupFoodByBarcode } from '../lib/foodDatabase'
 import { DictationButton } from './DictationButton'
 import { DictationWaveform } from './DictationWaveform'
-import { PhotoActionButton } from './PhotoInput'
+import { PhotoMenuButton } from './PhotoInput'
+import { PhotoThumbnailStrip } from './PhotoThumbnails'
 import { ActionButton } from './ActionButton'
 import { NutritionFields } from './NutritionFields'
 import { NumberField } from './NumberField'
@@ -198,13 +200,12 @@ function MealEditorContent({
   const [micronutrients, setMicronutrients] = useState<Micronutrients | undefined>(
     restored ? restored.micronutrients : baseline.micronutrients,
   )
+  // Indeterminate on purpose (v2.7, explicit request): a single
+  // generateContent call has no partial-progress signal, and the simulated
+  // percentage this used to show stalled at ~92% or read 90% while the
+  // result was already in. `.progress-indeterminate` (index.css) just runs
+  // until the real response lands.
   const [estimating, setEstimating] = useState(false)
-  // Simulated, not measured: a single generateContent call has no partial-
-  // progress signal to report (see handleEstimate below), so this is a
-  // timer-driven ease toward ~92% while waiting, jumping to 100% only once
-  // the real response actually lands — informative without claiming to
-  // measure something that isn't actually observable here.
-  const [estimateProgress, setEstimateProgress] = useState(0)
   // The collapsed pane is exactly as tall as the docked input row, measured
   // rather than hard-coded: the row grows when the description wraps, and a
   // fixed height clipped the top of the field off as soon as it did.
@@ -216,12 +217,6 @@ function MealEditorContent({
   const headerRef = useRef<HTMLDivElement>(null)
   const bannerRef = useRef<HTMLDivElement>(null)
   const carouselRef = useRef<HTMLDivElement>(null)
-  const estimateProgressTimer = useRef<ReturnType<typeof setInterval> | null>(null)
-  useEffect(() => {
-    return () => {
-      if (estimateProgressTimer.current) clearInterval(estimateProgressTimer.current)
-    }
-  }, [])
   const [cleaningUp, setCleaningUp] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -238,12 +233,6 @@ function MealEditorContent({
   const [confirmedSupplementIds, setConfirmedSupplementIds] = useState<Set<string>>(new Set())
   const [barcodeStep, setBarcodeStep] = useState<'idle' | 'scanning' | 'looking-up' | 'not-found'>('idle')
   const [barcodeLoadError, setBarcodeLoadError] = useState<string | null>(null)
-  // How many products this session's barcode scans have added — shown as a
-  // badge on the scan button itself (see handleBarcodeDetected below),
-  // never restored from a draft: a resumed draft's ingredients already
-  // reflect any earlier scans, and this is just a running "how many since I
-  // opened the scanner" count, not part of the meal's own data.
-  const [barcodeCount, setBarcodeCount] = useState(0)
   // Loaded on demand rather than imported at the top of this file: pulling
   // in @zxing/library (a barcode-decoding engine, ~250kB) for every meal
   // edit — the vast majority of which never touch the scanner — bloated
@@ -341,6 +330,8 @@ function MealEditorContent({
   const scaleIngredient = useIngredientScaling()
 
   const hasApiKey = Boolean(getApiKey())
+  // Without speech recognition there's no mic to show, so the slot is the send button from the start.
+  const speechSupported = isSpeechRecognitionSupported()
   const recipes = useAllRecipes()
 
   function handleSelectRecipe(recipe: Recipe) {
@@ -404,15 +395,6 @@ function MealEditorContent({
     }
     setEstimating(true)
     setError(null)
-    // Starts at a visible jump (not 0, which reads as stalled the instant it
-    // appears) and eases toward 92% — each tick covers 10% of the remaining
-    // distance, so it moves quickly at first and settles into a slow creep
-    // the longer the real request takes, never claiming to be done before it
-    // actually is.
-    setEstimateProgress(8)
-    estimateProgressTimer.current = setInterval(() => {
-      setEstimateProgress((p) => Math.min(92, p + (92 - p) * 0.1))
-    }, 180)
     try {
       const result = await estimateNutrition({ description, photoDataUrls: photos })
       setTitle((current) => current || result.suggestedTitle)
@@ -422,15 +404,10 @@ function MealEditorContent({
       setNote(result.note)
       setManuallyEdited(false)
       setHasResult(true)
-      setEstimateProgress(100)
       setStep('review')
     } catch (err) {
       setError(err instanceof GeminiError ? err.message : 'Unbekannter Fehler bei der Schätzung.')
     } finally {
-      if (estimateProgressTimer.current) {
-        clearInterval(estimateProgressTimer.current)
-        estimateProgressTimer.current = null
-      }
       setEstimating(false)
     }
   }
@@ -533,7 +510,6 @@ function MealEditorContent({
     setHasResult(true)
     setStep('review')
     setBarcodeStep('idle')
-    setBarcodeCount((c) => c + 1)
   }
 
   async function openBarcodeScanner() {
@@ -660,26 +636,20 @@ function MealEditorContent({
 
   return (
     <>
-      <div ref={headerRef} className="flex shrink-0 items-center justify-between p-5 pb-4 pt-7">
-        {step === 'review' ? (
+      {/* Step 1 opens showing nothing but the grip and the text field
+          (v2.7, explicit request) — so on that step this is only the room
+          the absolutely-positioned grip needs; the title and the forward
+          arrow moved into the scrolling area above the field, revealed
+          together with the action buttons when the sheet is pulled open. */}
+      {step === 'review' ? (
+        <div ref={headerRef} className="flex shrink-0 items-center justify-between p-5 pb-4 pt-7">
           <button onClick={() => setStep('input')} className="text-ink-soft hover:text-ink" aria-label="Zurück">
             <BackIcon />
           </button>
-        ) : (
-          <h2 className="font-display text-lg font-semibold text-ink">{initial ? 'Mahlzeit bearbeiten' : 'Mahlzeit hinzufügen'}</h2>
-        )}
-        <div className="flex items-center gap-3">
-          {step === 'input' && hasResult && (
-            <button
-              onClick={() => setStep('review')}
-              className="text-ink-soft hover:text-ink"
-              aria-label="Weiter zu den Nährwerten"
-            >
-              <ForwardIcon />
-            </button>
-          )}
         </div>
-      </div>
+      ) : (
+        <div ref={headerRef} className="h-7 shrink-0" />
+      )}
 
       {restoredNotice && (
         <div ref={bannerRef} className="shrink-0 px-5">
@@ -689,7 +659,12 @@ function MealEditorContent({
 
       <div
         ref={carouselRef}
-        className={`flex min-h-0 overflow-hidden ${step === 'input' && !pickingRecipe ? '' : 'flex-1'}`}
+        // Always flex-1 (v2.7): with the input step sized to its content
+        // only, any height the sheet had beyond that — and it had plenty,
+        // since the expanded height used to be measured off the taller review
+        // step — piled up as an empty band BELOW the text field, the "Lücke"
+        // that stayed even with the keyboard up.
+        className="flex min-h-0 flex-1 overflow-hidden"
 
         {...swipeBack}
       >
@@ -702,7 +677,11 @@ function MealEditorContent({
           <div
             ref={pickingRecipe ? undefined : step1ScrollRef}
             onScroll={pickingRecipe ? undefined : handleStep1Scroll}
-            data-sheet-collapse
+            // Only the step on screen is tagged (v2.7): Sheet sizes "open"
+            // from the tallest tagged region, and the off-screen review step
+            // being tagged too is what made the input step open far taller
+            // than its own content.
+            data-sheet-collapse={step === 'input' ? '' : undefined}
             className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5"
           >
             {pickingRecipe ? (
@@ -748,19 +727,25 @@ function MealEditorContent({
                 )}
               </div>
             ) : (
-              <div ref={step1ContentRef} className="flex flex-col gap-4">
-                {/* Only what pulling the sheet open reveals lives in this
-                    scrolling area. The field and the four input-source
-                    buttons are docked below it, outside the scroll — that is
-                    what keeps both reachable without opening the sheet, and
-                    it is also why neither needs `sticky` any more.
-
-                    Round 4 (v2.4): no photo preview here any more —
-                    explicit feedback that an attached photo shouldn't
-                    appear anywhere while editing, just as a count on the
-                    button that added it (see the camera/library
-                    PhotoActionButtons below, and ActionButton's own `badge`
-                    prop). */}
+              <div ref={step1ContentRef} className="flex min-h-full flex-col justify-end gap-4 pb-3">
+                {/* Everything that pulling the sheet open reveals, bottom-
+                    aligned so it grows up out of the field: title, notices,
+                    suggestions, and — directly above the field — the three
+                    other ways to describe a meal plus the attached photos
+                    (v2.7: these used to sit in the docked row under the
+                    field; now the closed sheet is just the field). */}
+                <div className="flex items-center justify-between pt-4">
+                  <h2 className="font-display text-lg font-semibold text-ink">{initial ? 'Mahlzeit bearbeiten' : 'Mahlzeit hinzufügen'}</h2>
+                  {hasResult && (
+                    <button
+                      onClick={() => setStep('review')}
+                      className="text-ink-soft hover:text-ink"
+                      aria-label="Weiter zu den Nährwerten"
+                    >
+                      <ForwardIcon />
+                    </button>
+                  )}
+                </div>
 
                 {!hasApiKey && (
                   <p className="rounded-2xl bg-fat/15 px-3 py-2 text-xs text-ink">
@@ -774,9 +759,28 @@ function MealEditorContent({
 
                 {barcodeLoadError && <p className="text-sm font-medium text-danger">{barcodeLoadError}</p>}
 
-                {error && <p className="text-sm font-medium text-danger">{error}</p>}
-
                 <MealSuggestions mealType={mealType} onPick={handleSelectSuggestion} onEdit={handleEditSuggestion} />
+
+                {/* Scan, Rezept, Kamera — no count badges (v2.7, explicit
+                    request); the thumbnails to their right show what's
+                    attached instead, scrolling sideways once there are more
+                    than fit. Not tappable here, only the × removes one. */}
+                <div className="flex items-end gap-3">
+                  <div className="flex shrink-0 items-center gap-3">
+                    <ActionButton label="Barcode scannen" onClick={openBarcodeScanner}>
+                      <BarcodeIcon />
+                    </ActionButton>
+                    <ActionButton label="Rezept auswählen" onClick={() => setPickingRecipe(true)}>
+                      <RecipeIcon />
+                    </ActionButton>
+                    <PhotoMenuButton count={photos.length} onAdd={(p) => setPhotos((prev) => [...prev, p])} />
+                  </div>
+                  <PhotoThumbnailStrip
+                    photos={photos}
+                    onRemove={(index) => setPhotos((prev) => prev.filter((_, i) => i !== index))}
+                    className="flex-1"
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -791,126 +795,110 @@ function MealEditorContent({
               off this row in the first place. The gradient/border/shadow
               that actually reads as "glass" stays. */}
           {!pickingRecipe && (
-            <div ref={inputRowRef} data-sheet-peek className="glass-docked shrink-0 px-5 pb-4 pt-3">
-                  <div className="flex items-start gap-2">
-                    {/* `relative` so the dictation button can sit inside the
-                        field's own right edge, however many lines it grows
-                        to — `bottom`-anchored, so it stays pinned to that
-                        corner rather than jumping out to make room once the
-                        field wraps. It used to move out to a second position
-                        under the send button at that point instead; now it
-                        just fades away once there's something to dictate
-                        onto, which is also the moment it would otherwise
-                        have started fighting the wrapped text for the same
-                        corner. */}
-                    <div className="relative flex-1">
-                      <AutoGrowTextarea
-                        value={description}
-                        onChange={setDescription}
-                        disabled={cleaningUp}
-                        // One line to start with, level with the send button
-                        // beside it. It grows from here; the label that used
-                        // to sit above is now the placeholder, because a
-                        // messenger field explains itself and a caption over
-                        // a single line just costs a line.
-                        minHeight={44}
-                        // Blanked while recording: the waveform below takes
-                        // over the placeholder's job of saying "nothing here
-                        // yet" — showing both at once would be two answers to
-                        // the same question sitting on top of each other.
-                        placeholder={dictating ? '' : 'Was hast du gegessen?'}
-                        className={`glass-subtle glass-subtle-themed w-full rounded-2xl py-3 pl-3.5 text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-accent/40 ${
-                          // Room for the embedded mic only while it's shown —
-                          // once text fades it out, the text may use the
-                          // full width, wrapped or not.
-                          description.trim() ? 'pr-3.5' : 'pr-11'
-                        } ${cleaningUp ? 'opacity-50' : ''}`}
-                      />
-                      {/* Recording feedback, in the field itself rather than
-                          only on the button — "im Textfeld... eine
-                          Animation... als ob die KI auf meine Stimme
-                          reagiert". Left-aligned where the placeholder text
-                          would otherwise start; `pointer-events-none` so it
-                          never stands between a tap and the field or the
-                          stop button next to it. The field stays single-line
-                          for the whole recording (dictation only ever lands
-                          in `description` once, on stop — see
-                          handleDictationDone), so a fixed vertical center is
-                          always correct, never fighting a growing textarea. */}
-                      <AnimatePresence>
-                        {dictating && (
-                          <motion.span
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            transition={prefersReducedMotion ? REDUCED_MOTION_TRANSITION : SPRING_SNAPPY}
-                            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
-                          >
-                            <DictationWaveform />
-                          </motion.span>
-                        )}
-                      </AnimatePresence>
-                      <AnimatePresence>
-                        {!description.trim() && (
-                          <motion.span
-                            initial={{ opacity: 0, scale: 0.6 }}
-                            animate={{ opacity: 1, scale: 1 }}
-                            exit={{ opacity: 0, scale: 0.6 }}
-                            transition={prefersReducedMotion ? REDUCED_MOTION_TRANSITION : SPRING_SNAPPY}
-                            className="absolute bottom-[0.4rem] right-2"
-                          >
-                            <DictationButton
-                              onRecordingDone={handleDictationDone}
-                              onListeningChange={setDictating}
-                              disabled={cleaningUp}
-                              variant="inline"
-                            />
-                          </motion.span>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                    <div className="flex shrink-0 flex-col gap-2">
-                      <ActionButton
-                        label="Nährwerte schätzen"
-                        onClick={handleEstimate}
-                        disabled={estimating || cleaningUp || !hasApiKey}
-                        primary
+            <div
+              ref={inputRowRef}
+              data-sheet-peek
+              // Typed text or an attached photo holds the sheet open: pulling
+              // down folds it back to just this row, but no further (v2.7,
+              // explicit request — the field must stay visible). The grip's
+              // tap still closes it; the draft is kept either way.
+              data-sheet-hold={description.trim() || photos.length > 0 ? '' : undefined}
+              className="glass-docked sheet-dock-pad shrink-0 px-5 pt-3"
+            >
+              <div className="flex items-end gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <AutoGrowTextarea
+                    value={description}
+                    onChange={setDescription}
+                    disabled={cleaningUp}
+                    // One line to start with, level with the round button
+                    // beside it; it grows from here.
+                    minHeight={44}
+                    // Blanked while recording: the waveform below takes over
+                    // the placeholder's job of saying "nothing here yet".
+                    placeholder={dictating ? '' : 'Was hast du gegessen?'}
+                    className={`glass-subtle glass-subtle-themed w-full rounded-2xl px-3.5 py-3 text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-accent/40 ${
+                      cleaningUp ? 'opacity-50' : ''
+                    }`}
+                  />
+                  {/* Recording feedback in the field itself, where the
+                      placeholder would start; never in the way of a tap. */}
+                  <AnimatePresence>
+                    {dictating && (
+                      <motion.span
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={prefersReducedMotion ? REDUCED_MOTION_TRANSITION : SPRING_SNAPPY}
+                        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
                       >
-                        {estimating ? <BouncingDots /> : <SendIcon />}
-                      </ActionButton>
-                    </div>
-                  </div>
-                  {cleaningUp && (
-                    <p className="mt-1.5 flex items-center gap-2 text-xs text-ink-soft">
-                      <BouncingDots /> Diktat wird bereinigt…
-                    </p>
-                  )}
-                  {estimating && (
-                    <div className="mt-1.5">
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
-                        <div
-                          className="h-full rounded-full bg-accent transition-[width] duration-200 ease-out"
-                          style={{ width: `${estimateProgress}%` }}
+                        <DictationWaveform />
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </div>
+                {/* One round button beside the field (v2.7, explicit
+                    request: the mic in a circle to the right of the text
+                    line). It's the mic while there's nothing to send, and
+                    turns into the send arrow once there's text or a photo —
+                    the same slot a messenger uses for both, so there's only
+                    ever one obvious next step. */}
+                <div className="relative h-11 w-11 shrink-0">
+                  <AnimatePresence initial={false} mode="popLayout">
+                    {description.trim() || photos.length > 0 || !speechSupported ? (
+                      <motion.span
+                        key="send"
+                        className="absolute inset-0"
+                        initial={{ opacity: 0, scale: 0.6 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.6 }}
+                        transition={prefersReducedMotion ? REDUCED_MOTION_TRANSITION : SPRING_SNAPPY}
+                      >
+                        <ActionButton
+                          label="Nährwerte schätzen"
+                          onClick={handleEstimate}
+                          disabled={estimating || cleaningUp || !hasApiKey}
+                          primary
+                        >
+                          {estimating ? <BouncingDots /> : <SendIcon />}
+                        </ActionButton>
+                      </motion.span>
+                    ) : (
+                      <motion.span
+                        key="mic"
+                        className="absolute inset-0"
+                        initial={{ opacity: 0, scale: 0.6 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.6 }}
+                        transition={prefersReducedMotion ? REDUCED_MOTION_TRANSITION : SPRING_SNAPPY}
+                      >
+                        <DictationButton
+                          onRecordingDone={handleDictationDone}
+                          onListeningChange={setDictating}
+                          disabled={cleaningUp}
+                          variant="action"
                         />
-                      </div>
-                      <p className="mt-1 text-xs text-ink-soft">Nährwerte werden geschätzt… {Math.round(estimateProgress)}%</p>
-                    </div>
-                  )}
-
-                  {/* The other four ways to describe a meal, right under the
-                      field: they are alternatives to typing, so they belong
-                      beside the thing they replace and have to be reachable
-                      without opening the sheet. */}
-                  <div className="mt-2 flex items-center gap-3">
-                    <ActionButton label="Rezept auswählen" onClick={() => setPickingRecipe(true)}>
-                      <RecipeIcon />
-                    </ActionButton>
-                    <PhotoActionButton count={photos.length} onAdd={(p) => setPhotos((prev) => [...prev, p])} source="camera" />
-                    <PhotoActionButton count={photos.length} onAdd={(p) => setPhotos((prev) => [...prev, p])} source="library" />
-                    <ActionButton label="Barcode scannen" badge={barcodeCount} onClick={openBarcodeScanner}>
-                      <BarcodeIcon />
-                    </ActionButton>
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+              {cleaningUp && (
+                <p className="mt-1.5 flex items-center gap-2 text-xs text-ink-soft">
+                  <BouncingDots /> Diktat wird bereinigt…
+                </p>
+              )}
+              {estimating && (
+                <div className="mt-2" role="status">
+                  <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-line">
+                    <div className="progress-indeterminate" />
                   </div>
+                  <p className="mt-1 text-xs text-ink-soft">Nährwerte werden geschätzt…</p>
+                </div>
+              )}
+              {/* Here rather than in the scrolling area above: an error about
+                  the estimate has to be visible from the closed sheet too. */}
+              {error && step === 'input' && <p className="mt-1.5 text-sm font-medium text-danger">{error}</p>}
             </div>
           )}
           </div>
@@ -922,7 +910,7 @@ function MealEditorContent({
               review used to size the sheet off the suggestions list still
               sitting off-screen in step 1, which had nothing to do with
               what review actually needed to show. */}
-          <div data-sheet-collapse className="w-full shrink-0 overflow-y-auto overflow-x-hidden px-5 pb-5">
+          <div data-sheet-collapse={step === 'review' ? '' : undefined} className="w-full shrink-0 overflow-y-auto overflow-x-hidden px-5 pb-5">
             <div className="flex flex-col gap-4">
 
               <label className="flex flex-col gap-1">

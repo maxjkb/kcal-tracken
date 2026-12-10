@@ -968,6 +968,50 @@ input[type="number"] {
 
 /* --- Bouncing-dots "working" indicator, shown on buttons while an AI call runs --- */
 
+/* v2.7: bottom padding for a sheet's docked input row — the field sits
+   flush on the screen's bottom edge (just clear of the home indicator), and
+   flush on the keyboard once it's up, where the safe-area inset would only
+   add a gap (explicit request: "bündig auf dem unteren Bildschirmrand bzw.
+   bündig auf der Tastatur"). Sheet.tsx sets data-keyboard on its wrapper. */
+.sheet-dock-pad {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+[data-keyboard='open'] .sheet-dock-pad {
+  padding-bottom: 0.5rem;
+}
+
+/* v2.7: indeterminate progress — a segment sliding across the track for as
+   long as the estimate runs, instead of a simulated percentage that stalled
+   at ~92% or claimed 90% while already done (explicit request). */
+.progress-indeterminate {
+  position: absolute;
+  inset-block: 0;
+  width: 40%;
+  border-radius: 9999px;
+  background: var(--color-accent);
+  animation: progress-slide 1.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes progress-slide {
+  from {
+    left: -40%;
+  }
+  to {
+    left: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-indeterminate {
+    left: 0;
+    width: 100%;
+    animation: progress-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes progress-pulse {
+    50% {
+      opacity: 0.4;
+    }
+  }
+}
+
 @keyframes dot-bounce {
   0%,
   80%,
